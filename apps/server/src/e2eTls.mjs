@@ -1,0 +1,5 @@
+// https fronts: node e2eTls.mjs <dir> <name:port:to>...
+import https from "node:https"; import http from "node:http"; import net from "node:net"; import fs from "node:fs";
+const [, , dir, ...fronts] = process.argv;
+for (const f of fronts) { const [n, port, to] = f.split(":"); const s = https.createServer({ key: fs.readFileSync(`${dir}/leaf.key`), cert: fs.readFileSync(`${dir}/leaf.crt`) }, (q, r) => { const u = http.request({ host: "127.0.0.1", port: to, path: q.url, method: q.method, headers: { ...q.headers, "x-forwarded-proto": "https", "x-forwarded-host": q.headers.host } }, (x) => { r.writeHead(x.statusCode, x.headers); x.pipe(r); }); u.on("error", () => r.destroy()); q.pipe(u); });
+  s.on("upgrade", (q, c, h) => { const u = net.connect(+to, "127.0.0.1", () => { u.write(`${q.method} ${q.url} HTTP/1.1\r\n` + q.rawHeaders.reduce((a, x, i) => a + x + (i % 2 ? "\r\n" : ": "), "") + `x-forwarded-proto: https\r\nx-forwarded-host: ${q.headers.host}\r\n\r\n`); u.write(h); u.pipe(c); c.pipe(u); }); u.on("error", () => c.destroy()); c.on("error", () => u.destroy()); }); s.listen(+port, "0.0.0.0"); }
