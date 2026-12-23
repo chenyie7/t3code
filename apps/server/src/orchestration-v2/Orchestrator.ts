@@ -19777,6 +19777,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       } satisfies OrchestratorV2DispatchResult;
     }
     const acceptedAt = plan.events.at(-1)?.occurredAt ?? (yield* DateTime.now);
+    if (process.env.E2E_HOLD && (command.type === "run.interrupt" || command.type === "thread.stop")) { const w = `${process.env.E2E_HOLD}/stop`; yield* Effect.promise(async () => { const fs = await import("node:fs"); if (!fs.existsSync(w)) return; fs.writeFileSync(`${w}.hit`, ""); for (let i = 0; i < 600 && fs.existsSync(w); i++) await new Promise((r) => setTimeout(r, 100)); }); }
     const committed = yield* eventSink
       .commitCommand({
         commandId: command.commandId,
