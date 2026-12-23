@@ -1,0 +1,23 @@
+// @ts-nocheck -- throwaway e2e proof
+import * as FS from "node:fs"; import * as P from "node:path"; import { randomBytes } from "node:crypto"; import { it } from "vite-plus/test";
+import { out, sleep, startServer, cli } from "./e2eSrv.ts"; import * as D from "./e2eDesk.ts"; import * as K from "./e2eKit.ts";
+const L = K.LABEL, FILES = 10_000, SIZE = 590_600, ROUNDS = 8;
+it("a real 44 GiB workspace on macOS", async () => {
+  D.os(); out(`${L} git ${K.git(".", "--version")}`); const root = K.tmp("big"), home = P.join(root, "home"), shop = K.repo(P.join(root, "shop"), { "notes.txt": "0\n" }), bodies = P.join(root, "bodies"); FS.mkdirSync(bodies); FS.mkdirSync(P.join(home, "userdata"), { recursive: true }); FS.writeFileSync(P.join(home, "userdata", "settings.json"), JSON.stringify({ providerInstances: D.acp() }));
+  for (let i = 0; i < 64; i++) FS.writeFileSync(P.join(bodies, `${i}`), randomBytes(SIZE)); const free = () => { const s = FS.statfsSync(root); return `${((s.bavail * s.bsize) / 2 ** 30).toFixed(0)} GiB free`; }; out(`${L} disk ${free()}`);
+  // APFS clones: every file is a real file of its own that Git reads in full, the blocks are shared on disk.
+  const grow = (r) => { const t = Date.now(); for (let d = 0; d < 20; d++) { const dir = P.join(shop, "assets", `season-${r}-${"material-textures-".repeat(5)}`, `set-${d}`); FS.mkdirSync(dir, { recursive: true }); for (let i = 0; i < FILES / 20; i++) FS.copyFileSync(P.join(bodies, `${(i * 7 + d + r) % 64}`), P.join(dir, `texture-${i}-diffuse-map-original.bin`), FS.constants.COPYFILE_FICLONE); } return Date.now() - t; };
+  const total = () => { let n = 0, b = 0; for (const e of FS.readdirSync(P.join(shop, "assets"), { recursive: true, withFileTypes: true })) if (e.isFile()) { n++; b += FS.statSync(P.join(e.parentPath, e.name)).size; } return `${n} files, ${(b / 2 ** 30).toFixed(1)} GiB`; };
+  const refs = () => K.git(shop, "for-each-ref", "--format=%(refname) %(objectname)", "refs/t3").split("\n").filter(Boolean), saved = () => { const d = P.join(shop, ".git", "t3-checkpoint-indexes"); return FS.existsSync(d) ? FS.readdirSync(d, { recursive: true }).map(String).filter((x) => /index\.|meta\.json$/.test(x)).length : 0; };
+  const listing = () => { const r = refs().at(-1); try { return `${(D.sh("git", ["diff-tree", "-r", "-z", "--raw", "--no-abbrev", "HEAD", r.split(" ")[1]], { cwd: shop }).length / 2 ** 20).toFixed(1)} MiB listing`; } catch (e) { return `listing ${String(e.message).slice(0, 80)}`; } };
+  const s = await startServer(home); let id; const must = async (...a) => { const r = await cli(home, a); if (r.code) throw new Error(`${a.join(" ")}: ${r.stdout}${r.stderr}`); return r.stdout; };
+  const turn = async (n, max) => { FS.writeFileSync(P.join(shop, "notes.txt"), `${n}\n`); const before = new Set(refs()); if (!id) { await must("project", "add", shop); for (let i = 0; i < 25 && !id; i++) { const r = await cli(home, ["thread", "start", shop, "go", "--title", "Big", "--provider", "e2e", "--model", "reply-1", "--json"]); if (r.code === 0) id = JSON.parse(r.stdout).threadId; else await sleep(1000); } } else await must("thread", "send", id, `turn ${n}`);
+    const t = Date.now(), point = await K.until(() => refs().find((r) => { if (before.has(r)) return false; try { return K.git(shop, "show", `${r.split(" ")[1]}:notes.txt`) === String(n); } catch { return false; } }), max); out(`${L} turn ${n}: undo point ${!!point}, ${((Date.now() - t) / 1000).toFixed(1)} s after the message was accepted, saved index files ${saved()}`); return point; };
+  try {
+    await turn(1, 45_000); await sleep(1500);
+    for (let r = 1; r <= ROUNDS; r++) { const ms = grow(r); await turn(r + 1, 60_000); out(`${L} after growth ${r}: ${total()} (made in ${ms} ms), ${listing()}, ${free()}`); await sleep(1500); }
+    for (const n of [ROUNDS + 2, ROUNDS + 3, ROUNDS + 4]) { const p = await turn(n, 50_000); if (p) out(`${L} turn ${n}: snapshot holds ${K.git(shop, "ls-tree", "-r", "--name-only", p.split(" ")[1]).split("\n").length} files`); await sleep(1500); }
+    const t = Date.now(); const f = FS.readdirSync(P.join(shop, "assets"), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).slice(0, 4000).map((e) => P.join(e.parentPath, e.name)).join("\n"); D.sh("git", ["hash-object", "--stdin-paths"], { cwd: shop, input: f }); out(`${L} plain git hashes ${((4000 * SIZE) / 2 ** 20 / ((Date.now() - t) / 1000)).toFixed(0)} MiB/s here`);
+    out(`${L} server log ${s.text().split("\n").filter((l) => /checkpoint|timed out|timeout/i.test(l)).slice(-4).join(" | ").slice(0, 900) || "nothing about checkpoints"}`);
+  } finally { await s.stop(); }
+}, 1_500_000);
