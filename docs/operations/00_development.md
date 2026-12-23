@@ -89,6 +89,7 @@ Unsigned local builds write to `release/`:
 vp run dist:desktop:dmg
 vp run dist:desktop:linux
 vp run dist:desktop:win
+# Windows portable zip (unzip and run the exe): vp run dist:desktop:win:zip
 # Linux ARM64: vp run dist:desktop:artifact --platform linux --target AppImage --arch arm64
 ```
 
